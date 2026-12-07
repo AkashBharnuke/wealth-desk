@@ -1,0 +1,36 @@
+# Normalize line endings in the repository to LF.
+#
+# Why this matters beyond tidiness: containers run Linux. A shell script or
+# database init file checked out with CRLF fails inside a container with an
+# opaque error ("\r: not found", or a silently mis-parsed value). Declaring
+# the endings here means the working tree is correct regardless of each
+# contributor core.autocrlf setting, and it keeps Git consistent with
+# .editorconfig (end_of_line = lf).
+
+# Default: normalize text files to LF in the repository.
+* text=auto eol=lf
+
+# Files that MUST be LF because Linux tooling executes or parses them.
+*.sh        text eol=lf
+*.sql       text eol=lf
+*.conf      text eol=lf
+*.yml       text eol=lf
+*.yaml      text eol=lf
+Dockerfile  text eol=lf
+*.dockerfile text eol=lf
+.env.example text eol=lf
+
+# Windows-only scripts, if ever added, keep CRLF.
+*.bat       text eol=crlf
+*.cmd       text eol=crlf
+*.ps1       text eol=crlf
+
+# Binary files: never touch.
+*.png       binary
+*.jpg       binary
+*.jpeg      binary
+*.gif       binary
+*.ico       binary
+*.pdf       binary
+*.woff      binary
+*.woff2     binary
