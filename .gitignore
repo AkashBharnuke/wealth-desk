@@ -1,0 +1,39 @@
+# Secrets — never commit. Only .env.example is tracked.
+# Order matters: the negation must come after the patterns it re-includes from,
+# and .env.example must not be re-matched by a later broader pattern.
+.env
+.env.local
+.env.development
+.env.production
+.env.test
+!.env.example
+
+# Dependencies
+node_modules/
+.npm/
+
+# Build output
+dist/
+build/
+.angular/
+*.tsbuildinfo
+
+# Test / coverage
+coverage/
+.nyc_output/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Editors / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local database volumes (see infra/README.md)
+infra/data/
+*.sqlite
