@@ -4,8 +4,52 @@
 trade-offs behind each decision. What is required is in `../specs/`; why it is
 wanted is in `../product/`.
 
-**Status:** Proposed throughout. Nothing here is approved, and no code exists.
-Version selection is `ARCH-1`.
+**Status:** the technology stack, backend layering, logging strategy and
+authentication bootstrap are **owner-approved**. Remaining design is Proposed.
+No code exists.
+
+| Element | Status |
+|---|---|
+| Stack and versions (`ARCH-1`) | **Approved** — §1.1 |
+| Backend language JavaScript (`ARCH-2`) | **Approved** |
+| Independent npm projects (`ARCH-3`) | **Approved** |
+| Layered MVC-style backend (§4) | **Approved** |
+| Pino centralized logging (`ARCH-18`, §8) | **Approved** |
+| Auth bootstrap `isReady` (`ARCH-19`) | **Approved** — auth design §9 |
+| Ledger-derived holdings (`ARCH-15`) | **Approved, conditions** |
+| Everything else | Proposed / unresolved |
+
+---
+
+## 1.1 Approved stack
+
+Versions verified against the npm registry, not assumed. Full rationale and the
+compatibility findings: `../specs/project-specification.md` §4.0.
+
+| Layer | Technology | Pin |
+|---|---|---|
+| Frontend | Angular + TypeScript | `^22.3.0` |
+| Backend runtime | Node.js 24 LTS | `>=24.15.0 <25` |
+| Backend framework | Express.js — **JavaScript, not TypeScript** | `^5.3.0` |
+| Database | PostgreSQL | `17` |
+| Database access | `pg`, raw parameterized SQL, **no ORM** | `^8.23.1` |
+| Validation | Zod | `^4.6.7` |
+| Logging | Pino + `pino-http` | `^10.4.0` / `^11.0.0` |
+| Reverse proxy | Nginx | — |
+| Infrastructure | Docker + Docker Compose | — |
+
+Two constraints worth repeating here because they affect Phase 1 directly:
+
+- **Angular 22 requires Node `^24.15.0`** on the 24 line. Node 24.0–24.14 is
+  rejected, so `node:24-alpine` must resolve at or above 24.15.0 and `engines`
+  must say `>=24.15.0`. Node 24 is selected to satisfy Angular, which is the
+  tightest constraint in the stack.
+- **The host toolchain cannot build this stack as installed** (Angular CLI
+  17.3.17 on Node 22.19.0, reported unsupported by the CLI). Phase 1 begins with
+  a host upgrade — `R-14`.
+
+**No npm workspaces.** `frontend/` and `backend/` are independent npm projects
+with separate `package.json` files and separate lockfiles.
 
 ---
 

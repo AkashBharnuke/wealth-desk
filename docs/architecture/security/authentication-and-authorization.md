@@ -2,9 +2,20 @@
 
 **Owner:** `docs/architecture/`. Technical design of the security model.
 
-**Status: Proposed. No security decision is approved, and no auth code exists.**
-Required behavior is `FR-1`–`FR-14` and `FR-53`; open decisions are `SEC-1`–
-`SEC-12`.
+**Status: mostly Proposed. No auth code exists.**
+Required behavior is `FR-1`–`FR-14`, `FR-53` and `FR-59`–`FR-63`.
+
+| Element | Status |
+|---|---|
+| Bootstrap `isReady` lifecycle (§9) | **APPROVED** — `ARCH-19` |
+| Everything else — `SEC-1`–`SEC-12` | Proposed or unresolved (§10) |
+
+`ARCH-19` presupposes the `SEC-1` recommendation (access token in memory only).
+Approving `ARCH-19` makes `SEC-1` effectively load-bearing: the `isReady` gate
+exists **because** a reload has no token and must silently refresh. If `SEC-1`
+were decided the other way — refresh token in `localStorage` — the bootstrap
+phase would be largely unnecessary. `SEC-1` should therefore be confirmed
+explicitly rather than inherited.
 
 ---
 
@@ -259,7 +270,108 @@ Applies to the login and refresh endpoints at minimum.
 
 ---
 
-## 8. Open decisions summary
+## 9. Authentication bootstrap — APPROVED (`ARCH-19`)
+
+The Angular application exposes an `isReady` state and protected navigation
+waits for authentication initialization to settle.
+
+### 9.1 Why a bootstrap phase exists at all
+
+A direct consequence of `SEC-1`. The access token lives **in memory only**, so
+a page reload — or opening a bookmarked deep link — starts with no token even
+when the user has a perfectly valid session. The only evidence of that session
+is the `httpOnly` refresh cookie, which script cannot read.
+
+So the application cannot know whether it is authenticated until it has
+attempted a silent refresh. Rendering anything role-dependent before that
+completes means guessing.
+
+### 9.2 Approved lifecycle
+
+```text
+1. Angular application starts
+2. Authentication initialization begins       -> state: initializing
+3. Silent refresh attempted via the HttpOnly refresh cookie
+4. Protected routes WAIT on initialization    (guards do not resolve yet)
+5. isReady exposed when initialization settles
+6. Refresh succeeded -> authenticated user state established
+7. Refresh failed (absent | expired | invalid | revoked)
+                     -> unauthenticated state
+8. Login experience presented
+```
+
+Step 4 is the load-bearing step. Guards must **await** readiness rather than
+reading a not-yet-populated auth state and concluding "unauthenticated" — which
+is exactly what produces the login-page flash.
+
+### 9.3 Three distinct states
+
+Two booleans cannot express this. An `isAuthenticated` flag alone conflates
+"not yet known" with "known to be anonymous", and that conflation **is** the
+bug.
+
+| State | Meaning | UI |
+|---|---|---|
+| `initializing` | Silent refresh in flight. Authentication unknown. | Neutral loading state. **Never** the login page, **never** protected content. |
+| `authenticated` | Refresh succeeded; user and role established. | Requested protected view. |
+| `unauthenticated` | Refresh settled as no valid session. | Login experience. |
+
+`isReady` is true for `authenticated` and `unauthenticated`, false for
+`initializing`. It means "initialization has settled", not "a user is signed
+in".
+
+### 9.4 Required behavior
+
+| Requirement | Why | Spec |
+|---|---|---|
+| Do **not** flash the login page while a valid session is being restored | The most visible symptom of treating `initializing` as `unauthenticated` | `FR-59`, `AC-59.1` |
+| Do **not** render protected content before initialization finishes | Role-dependent UI rendered on unknown state can briefly show the wrong role's view | `FR-60`, `AC-60.1` |
+| Do **not** leave the application indefinitely loading | A hung or failed refresh must settle, not spin forever | `FR-61`, `AC-61.1` |
+| Distinguish the three states explicitly | See §9.3 | `FR-62` |
+| Handle refresh failure consistently | All four failure causes end in the same `unauthenticated` state | `FR-63` |
+| Coordinate concurrent refresh attempts | Prevents a refresh storm and the false-positive sign-out of §3 | `FR-8`, `AC-8.1` |
+
+### 9.5 Termination is a requirement, not an implementation detail
+
+"Do not leave the application indefinitely loading" needs explicit design,
+because the natural implementation does not guarantee it. If the refresh
+request hangs — a dead backend, a network black hole, a proxy swallowing the
+request — `initializing` never settles and the user sees a permanent spinner
+with no way forward.
+
+Initialization must therefore settle on **every** path:
+
+- Refresh succeeds → `authenticated`.
+- Refresh returns `REFRESH_TOKEN_INVALID` → `unauthenticated`.
+- Refresh returns any other error, including a network or 5xx failure →
+  `unauthenticated`, with the login experience presented. A failed refresh is
+  not evidence of a valid session, so the safe resolution is anonymous.
+- Refresh does not respond within a bounded time → `unauthenticated`.
+
+A bounded timeout is required. Its value is an implementation detail; the
+guarantee that one exists is not.
+
+### 9.6 Interaction with concurrent refresh (`SEC-5`)
+
+Bootstrap refresh and interceptor-driven refresh are the same operation and
+must share one coordination point. If application start fires a refresh while
+an early protected request also triggers one, two rotations race — and under
+`SEC-4` family revocation the second may be read as token theft, signing the
+user out during startup. This is `R-6` reached by a second route.
+
+The single-flight mechanism of §3 must therefore cover the bootstrap call too,
+not only post-401 refreshes.
+
+### 9.7 What this does not change
+
+`FR-54` still holds: **route guards are UX, not security.** Waiting for
+`isReady` prevents a flash and a wrong-role render; it does not protect data.
+Every protected route still corresponds to a backend check that is the real
+enforcement (`CON-4`).
+
+---
+
+## 10. Open decisions summary
 
 All text and alternatives: `../../specs/project-specification.md`.
 
