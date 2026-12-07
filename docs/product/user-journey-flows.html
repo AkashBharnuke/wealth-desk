@@ -1,0 +1,583 @@
+<title>Role Lanes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,300;0,500;0,700;1,300;1,500&display=swap">
+<style>
+  :root{
+    --ground:#eceade;
+    --card:#f6f4ea;
+    --ground-2:#e3e0d0;
+    --ink:#1b1f1a;
+    --ink-soft:#4a4f46;
+    --rule:#b9b4a0;
+    --admin:#2f4858;
+    --advisor:#6b4f2a;
+    --client:#3d5b49;
+    --neutral:#5c5a50;
+    --flag:#9a2b2b;
+    --serif:'Spectral',Georgia,'Times New Roman',serif;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --ground:#17181a; --card:#202224; --ground-2:#1f2124;
+      --ink:#e8e5d8; --ink-soft:#a7a496; --rule:#3a3c3f;
+      --admin:#8fb4cc; --advisor:#d2a86a; --client:#8cbfa0;
+      --neutral:#9a9789; --flag:#e0776f;
+    }
+  }
+  :root[data-theme="dark"]{
+    --ground:#17181a; --card:#202224; --ground-2:#1f2124;
+    --ink:#e8e5d8; --ink-soft:#a7a496; --rule:#3a3c3f;
+    --admin:#8fb4cc; --advisor:#d2a86a; --client:#8cbfa0;
+    --neutral:#9a9789; --flag:#e0776f;
+  }
+
+  *{box-sizing:border-box}
+  body{
+    background:var(--ground); color:var(--ink);
+    font-family:var(--serif); font-weight:300;
+    font-size:17px; line-height:1.55;
+    padding-block:4rem; padding-left:24px; padding-right:24px;
+  }
+  .wrap{max-width:1240px;margin:0 auto}
+
+  h1{
+    font-weight:700; font-size:clamp(2.1rem,5vw,3.3rem); line-height:1.08;
+    margin:0 0 1.1rem; letter-spacing:-.02em; max-width:32ch;
+  }
+  .standfirst{font-size:1.18rem;max-width:64ch;color:var(--ink-soft);margin:0 0 .7rem}
+  .provenance{font-size:.92rem;color:var(--ink-soft);font-style:italic;max-width:64ch;margin:0}
+  code{font-family:inherit;font-style:italic}
+
+  /* ---------- legend ---------- */
+  .legend{
+    margin-top:2.6rem;padding:1.1rem 1.3rem;
+    border:1px solid var(--rule);background:var(--ground-2);
+    display:flex;flex-wrap:wrap;gap:1.6rem;font-size:.95rem;
+  }
+  .legend div{display:flex;align-items:center;gap:.55rem;color:var(--ink-soft)}
+  .swatch{width:30px;height:0;border-top:2px solid var(--neutral);flex:none}
+  .swatch.open{border-top-style:dashed;border-top-color:var(--flag)}
+  .pip{width:11px;height:11px;border:2px solid var(--neutral);border-radius:50%;flex:none}
+  .pip.stop{background:var(--flag);border-color:var(--flag);border-radius:0}
+
+  /* ---------- role track ---------- */
+  .track{margin-top:4.5rem}
+  .track-head{
+    display:flex;flex-wrap:wrap;align-items:baseline;gap:.9rem;
+    border-bottom:3px solid currentColor;padding-bottom:.6rem;
+  }
+  .track.admin .track-head{color:var(--admin)}
+  .track.advisor .track-head{color:var(--advisor)}
+  .track.client .track-head{color:var(--client)}
+  .track.shared .track-head{color:var(--neutral)}
+  .track-head h2{font-size:1.8rem;font-weight:700;margin:0;color:inherit}
+  .track-head .reach{font-size:.98rem;color:var(--ink-soft);font-style:italic}
+  .track > .note{font-size:.98rem;color:var(--ink-soft);max-width:70ch;margin:1rem 0 0}
+
+  /* ---------- journey ---------- */
+  .journey{margin-top:2.4rem}
+  .journey-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:.75rem;margin-bottom:1rem}
+  .jid{
+    font-size:.9rem;font-weight:500;letter-spacing:.05em;
+    border:1px solid currentColor;padding:.1rem .45rem;flex:none;
+  }
+  .track.admin .jid{color:var(--admin)}
+  .track.advisor .jid{color:var(--advisor)}
+  .track.client .jid{color:var(--client)}
+  .track.shared .jid{color:var(--neutral)}
+  .journey-head h3{font-size:1.28rem;font-weight:500;margin:0}
+  .journey-head .trigger{font-size:.95rem;color:var(--ink-soft);font-style:italic}
+
+  /* the chain */
+  .chain-scroll{overflow-x:auto;padding-bottom:.4rem}
+  .chain{display:flex;align-items:stretch;min-width:min-content}
+
+  .stage{
+    flex:1 1 0;min-width:208px;max-width:290px;
+    background:var(--card);
+    border:1px solid var(--rule);border-left:4px solid var(--neutral);
+    border-radius:2px;padding:.95rem 1.05rem 1.1rem;
+    display:flex;flex-direction:column;
+  }
+  .track.admin .stage{border-left-color:var(--admin)}
+  .track.advisor .stage{border-left-color:var(--advisor)}
+  .track.client .stage{border-left-color:var(--client)}
+  .track.shared .stage{border-left-color:var(--neutral)}
+  .stage.blocked{border-left-color:var(--flag)}
+
+  .stage .n{
+    font-size:.82rem;font-weight:500;color:var(--ink-soft);
+    display:block;margin-bottom:.25rem;
+  }
+  .stage h4{font-size:1.06rem;font-weight:500;margin:0 0 .45rem;line-height:1.28}
+  .stage p{margin:0;font-size:.96rem;color:var(--ink-soft)}
+  .stage .outcome{
+    margin-top:.7rem;padding-top:.6rem;border-top:1px dotted var(--rule);
+    font-size:.92rem;color:var(--ink);
+  }
+  .stage .outcome b{font-weight:500}
+
+  /* connector between stages */
+  .link{
+    flex:0 0 46px;align-self:center;height:0;
+    border-top:2px solid var(--neutral);position:relative;
+  }
+  .link::after{
+    content:"";position:absolute;right:-1px;top:-5px;
+    width:0;height:0;border-left:7px solid var(--neutral);
+    border-top:5px solid transparent;border-bottom:5px solid transparent;
+  }
+  .link.open{border-top-style:dashed;border-top-color:var(--flag)}
+  .link.open::after{
+    border:none;width:9px;height:9px;background:var(--flag);
+    right:0;top:-5px;
+  }
+
+  /* terminator card: an unresolved ending */
+  .stage.terminus{
+    background:transparent;border-style:dashed;border-color:var(--flag);
+    border-left-width:1px;max-width:260px;
+  }
+  .stage.terminus .n{color:var(--flag)}
+  .stage.terminus h4{color:var(--flag)}
+
+  /* fork: two possible outcomes from one stage */
+  .fork{flex:1 1 0;min-width:208px;max-width:290px;display:flex;flex-direction:column;gap:.7rem}
+  .fork .stage{max-width:none;min-width:0}
+  .fork-label{
+    font-size:.86rem;color:var(--ink-soft);font-style:italic;
+    margin:0 0 -.2rem;
+  }
+
+  /* open question pinned to a stage */
+  .oq{
+    margin-top:.75rem;padding:.55rem .7rem;
+    border:1px solid var(--flag);border-left-width:3px;
+    font-size:.9rem;color:var(--flag);font-style:italic;
+  }
+  .oq b{font-style:normal;font-weight:500;display:block;margin-bottom:.15rem}
+
+  /* ---------- barrier ---------- */
+  .barrier{
+    margin-top:2.2rem;padding:1rem 1.2rem;
+    border:1px dashed var(--rule);
+    font-size:.95rem;color:var(--ink-soft);
+  }
+  .barrier b{font-weight:500;color:var(--ink);font-style:normal}
+
+  /* ---------- the one loud moment ---------- */
+  .isolation{
+    margin:5.5rem 0 0;padding:2.6rem 2.1rem;
+    background:var(--ground-2);
+    border:1px solid var(--rule);border-left:6px solid var(--advisor);
+  }
+  .isolation p{margin:0;max-width:62ch}
+  .isolation .big{
+    font-size:clamp(1.4rem,3.2vw,2.05rem);font-weight:500;line-height:1.24;
+    margin-bottom:1rem;max-width:42ch;
+  }
+  .isolation .small{font-size:1rem;color:var(--ink-soft)}
+
+  /* ---------- open items ---------- */
+  .openlist{margin-top:5rem}
+  .openlist h2{
+    font-size:1.5rem;font-weight:500;margin:0 0 .4rem;
+    padding-bottom:.45rem;border-bottom:1px solid var(--rule);
+  }
+  .openlist .note{font-size:.98rem;color:var(--ink-soft);max-width:70ch;margin:.75rem 0 1.4rem}
+  .scroll{overflow-x:auto}
+  table{border-collapse:collapse;width:100%;min-width:600px;font-size:1rem}
+  th,td{padding:.6rem .8rem;text-align:left;border-bottom:1px solid var(--rule);vertical-align:top}
+  thead th{font-weight:700;border-bottom:2px solid var(--ink)}
+  tbody th{font-weight:500;width:7rem;color:var(--flag)}
+  td.where{width:9rem;color:var(--ink-soft);font-style:italic}
+
+  footer{
+    margin-top:5rem;padding-top:1.2rem;border-top:1px solid var(--rule);
+    font-size:.92rem;color:var(--ink-soft);max-width:72ch;
+  }
+  footer p{margin:0 0 .5rem}
+  a{color:inherit}
+  a:focus-visible{outline:2px solid var(--flag);outline-offset:3px}
+
+  @media (max-width:860px){
+    .chain{flex-direction:column;align-items:stretch}
+    .stage,.fork,.stage.terminus{max-width:none}
+    .link{
+      flex:0 0 28px;align-self:flex-start;margin-left:1.4rem;
+      height:28px;width:0;border-top:none;border-left:2px solid var(--neutral);
+    }
+    .link::after{
+      right:auto;left:-6px;top:auto;bottom:-1px;
+      border-left:5px solid transparent;border-right:5px solid transparent;
+      border-top:7px solid var(--neutral);border-bottom:none;
+    }
+    .link.open{border-left-style:dashed;border-left-color:var(--flag);border-top:none}
+    .link.open::after{left:-4px;bottom:0;top:auto;background:var(--flag);border:none;width:9px;height:9px}
+  }
+</style>
+
+<div class="wrap">
+
+  <h1>How each role moves through WealthDesk</h1>
+  <p class="standfirst">Every journey below runs as a chain of stages. Follow a chain left to right to see what a person does, what the system does back, and where the path stops because nobody has decided yet.</p>
+  <p class="provenance">Temporary review aid for <code>docs/product/user-roles-and-journeys.md</code>. That document stays the source of truth; nothing here approves a decision.</p>
+
+  <div class="legend">
+    <div><span class="swatch"></span> Stage leads to the next</div>
+    <div><span class="swatch open"></span> Path stops at an open question</div>
+    <div><span class="pip"></span> Decided behaviour</div>
+    <div><span class="pip stop"></span> Undecided ending</div>
+  </div>
+
+  <!-- ============ ADMINISTRATOR ============ -->
+  <section class="track admin">
+    <div class="track-head">
+      <h2>Administrator</h2>
+      <span class="reach">Reach: every client, every portfolio</span>
+    </div>
+    <p class="note">Operates the platform for the firm. The only role that can create users, assign roles, and pair a client with an advisor.</p>
+
+    <div class="journey">
+      <div class="journey-head">
+        <span class="jid">J-1</span>
+        <h3>Onboard an advisor</h3>
+        <span class="trigger">A new advisor joins the firm</span>
+      </div>
+      <div class="chain-scroll">
+        <div class="chain">
+          <div class="stage">
+            <span class="n">Stage 1</span>
+            <h4>Sign in</h4>
+            <p>Administrator authenticates and opens user management.</p>
+            <div class="outcome"><b>System:</b> full user list, firm-wide.</div>
+          </div>
+          <div class="link"></div>
+          <div class="stage">
+            <span class="n">Stage 2</span>
+            <h4>Create the user</h4>
+            <p>Enter the person's details and save.</p>
+            <div class="outcome"><b>System:</b> user record exists, no role yet.</div>
+          </div>
+          <div class="link"></div>
+          <div class="stage">
+            <span class="n">Stage 3</span>
+            <h4>Assign the Advisor role</h4>
+            <p>Grant the role and set the account active.</p>
+            <div class="outcome"><b>System:</b> advisor permissions take effect; empty client list.</div>
+          </div>
+          <div class="link open"></div>
+          <div class="stage terminus blocked">
+            <span class="n">Stage 4 &mdash; undecided</span>
+            <h4>Hand over credentials</h4>
+            <div class="oq">
+              <b>OQ-22</b>
+              How the advisor receives credentials. Email invitations are out of scope, so an administrator-set initial password is the likely path. Whether first login forces a change is also undecided.
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="journey">
+      <div class="journey-head">
+        <span class="jid">J-2</span>
+        <h3>Assign a client to an advisor</h3>
+        <span class="trigger">A client needs an advisor, or changes advisor</span>
+      </div>
+      <div class="chain-scroll">
+        <div class="chain">
+          <div class="stage">
+            <span class="n">Stage 1</span>
+            <h4>Open the client list</h4>
+            <p>Administrator views every client in the firm.</p>
+            <div class="outcome"><b>System:</b> no scoping applied for this role.</div>
+          </div>
+          <div class="link"></div>
+          <div class="stage">
+            <span class="n">Stage 2</span>
+            <h4>Choose an advisor</h4>
+            <p>Select a client, then pick the advisor to assign.</p>
+          </div>
+          <div class="link"></div>
+          <div class="stage">
+            <span class="n">Stage 3</span>
+            <h4>Assignment takes effect</h4>
+            <p>The client's advisor changes immediately.</p>
+            <div class="outcome"><b>System:</b> client enters the new advisor's list, and leaves the previous advisor's list.</div>
+          </div>
+          <div class="link open"></div>
+          <div class="stage terminus blocked">
+            <span class="n">Stage 4 &mdash; undecided</span>
+            <h4>The previous advisor's view</h4>
+            <div class="oq">
+              <b>OQ-3</b>
+              Whether the previous advisor keeps sight of the transaction history they recorded, or loses the client entirely.
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="journey">
+      <div class="journey-head">
+        <span class="jid">J-7</span>
+        <h3>Deactivate a user</h3>
+        <span class="trigger">Someone leaves, or access must be withdrawn</span>
+      </div>
+      <div class="chain-scroll">
+        <div class="chain">
+          <div class="stage">
+            <span class="n">Stage 1</span>
+            <h4>Deactivate the account</h4>
+            <p>Administrator marks the user inactive.</p>
+          </div>
+          <div class="link"></div>
+          <div class="stage">
+            <span class="n">Stage 2</span>
+            <h4>Sign-in is refused</h4>
+            <p>The next sign-in attempt by that person fails.</p>
+            <div class="outcome"><b>System:</b> credentials no longer admit the user.</div>
+          </div>
+          <div class="link open"></div>
+          <div class="stage terminus blocked">
+            <span class="n">Stage 3 &mdash; undecided</span>
+            <h4>A session already open</h4>
+            <div class="oq">
+              <b>SEC-10</b>
+              Whether a session that is already running stops immediately, or continues until the access token expires.
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <p class="barrier"><b>Administrator cannot:</b> nothing in this product is withheld from this role. Whether an administrator may <i>record transactions</i> is open &mdash; <span style="color:var(--flag)">OQ-19</span>. Segregation of duties argues read-only; a correction path argues otherwise.</p>
+  </section>
+
+  <!-- ============ ADVISOR ============ -->
+  <section class="track advisor">
+    <div class="track-head">
+      <h2>Advisor</h2>
+      <span class="reach">Reach: assigned clients only</span>
+    </div>
+    <p class="note">Manages a defined set of assigned clients and records the trades on their accounts. The scoping on every stage below is the defining property of this role.</p>
+
+    <div class="journey">
+      <div class="journey-head">
+        <span class="jid">J-3</span>
+        <h3>Record a purchase</h3>
+        <span class="trigger">A client buys a security</span>
+      </div>
+      <div class="chain-scroll">
+        <div class="chain">
+          <div class="stage">
+            <span class="n">Stage 1</span>
+            <h4>Sign in</h4>
+            <p>Advisor authenticates and lands on their client list.</p>
+            <div class="outcome"><b>System:</b> assigned clients only. Other advisors' clients are not listed and not reachable.</div>
+          </div>
+          <div class="link"></div>
+          <div class="stage">
+            <span class="n">Stage 2</span>
+            <h4>Open an account</h4>
+            <p>Choose a client, then one of their investment accounts.</p>
+          </div>
+          <div class="link"></div>
+          <div class="stage blocked">
+            <span class="n">Stage 3</span>
+            <h4>Enter the BUY</h4>
+            <p>Security, quantity, price, trade date.</p>
+            <div class="oq">
+              <b>OQ-10</b>
+              Whether the advisor must confirm funding, such as a cash balance, before the purchase is accepted.
+            </div>
+          </div>
+          <div class="link"></div>
+          <div class="stage">
+            <span class="n">Stage 4</span>
+            <h4>Position updates</h4>
+            <p>The transaction joins the account history.</p>
+            <div class="outcome"><b>System:</b> holdings are recalculated from the ledger, so the new position follows from the transaction rather than being stored separately.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="journey">
+      <div class="journey-head">
+        <span class="jid">J-4</span>
+        <h3>Record a sale</h3>
+        <span class="trigger">A client sells a security</span>
+      </div>
+      <div class="chain-scroll">
+        <div class="chain">
+          <div class="stage">
+            <span class="n">Stage 1</span>
+            <h4>Open the account</h4>
+            <p>Same path as J-3: assigned client, then account.</p>
+          </div>
+          <div class="link"></div>
+          <div class="stage">
+            <span class="n">Stage 2</span>
+            <h4>Enter the SELL</h4>
+            <p>Security, quantity, price, trade date.</p>
+          </div>
+          <div class="link"></div>
+          <div class="stage">
+            <span class="n">Stage 3</span>
+            <h4>Quantity is checked</h4>
+            <p>The requested quantity is compared against the position held in that account.</p>
+          </div>
+          <div class="link"></div>
+          <div class="fork">
+            <p class="fork-label">Two outcomes</p>
+            <div class="stage">
+              <span class="n">Stage 4a &mdash; within the position</span>
+              <h4>Sale is recorded</h4>
+              <div class="outcome"><b>System:</b> transaction joins the history; holdings fall.</div>
+            </div>
+            <div class="stage blocked">
+              <span class="n">Stage 4b &mdash; more than is held</span>
+              <h4>Sale is rejected</h4>
+              <p>The advisor is told what was wrong, rather than the sale being silently accepted.</p>
+              <div class="oq">
+                <b>OQ-8</b>
+                The rejection is expected product behaviour. The exact rule set follows in the functional specification.
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <p class="barrier"><b>Advisor cannot:</b> manage users or roles, activate or deactivate accounts, assign an advisor to a client, or reach a client assigned to anyone else. Whether an advisor may manage securities is open &mdash; <span style="color:var(--flag)">OQ-13</span>. Whether an advisor may create a client assigned to themselves is open &mdash; <span style="color:var(--flag)">OQ-21</span>.</p>
+  </section>
+
+  <!-- ============ CLIENT ============ -->
+  <section class="track client">
+    <div class="track-head">
+      <h2>Client</h2>
+      <span class="reach">Reach: own accounts only</span>
+    </div>
+    <p class="note">Reads their own financial position. Read-only throughout, so no editing control appears at any stage of this journey.</p>
+
+    <div class="journey">
+      <div class="journey-head">
+        <span class="jid">J-5</span>
+        <h3>Review the portfolio</h3>
+        <span class="trigger">A client checks where they stand</span>
+      </div>
+      <div class="chain-scroll">
+        <div class="chain">
+          <div class="stage">
+            <span class="n">Stage 1</span>
+            <h4>Sign in</h4>
+            <p>Client authenticates and lands directly on their portfolio.</p>
+            <div class="outcome"><b>System:</b> own accounts only. No other client's data is reachable.</div>
+          </div>
+          <div class="link"></div>
+          <div class="stage">
+            <span class="n">Stage 2</span>
+            <h4>Read the position</h4>
+            <p>Accounts, net holdings per security, invested value, current value, allocation.</p>
+          </div>
+          <div class="link"></div>
+          <div class="stage">
+            <span class="n">Stage 3</span>
+            <h4>Open the history</h4>
+            <p>Every transaction recorded on their accounts, in full.</p>
+            <div class="outcome"><b>System:</b> read-only. No edit, no delete, no correction path.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <p class="barrier"><b>Client cannot:</b> modify a transaction, manage users, or view any other client's data. Whether a client may update their own profile details is open &mdash; <span style="color:var(--flag)">OQ-20</span>.</p>
+  </section>
+
+  <!-- ============ SHARED ============ -->
+  <section class="track shared">
+    <div class="track-head">
+      <h2>Every role</h2>
+      <span class="reach">Not scoped to a role &mdash; the session itself</span>
+    </div>
+    <p class="note">One journey belongs to no single role. It runs underneath all three, which is why it is a backend problem rather than a frontend one.</p>
+
+    <div class="journey">
+      <div class="journey-head">
+        <span class="jid">J-6</span>
+        <h3>The session continues across two tabs</h3>
+        <span class="trigger">A portfolio is open twice and the access token expires</span>
+      </div>
+      <div class="chain-scroll">
+        <div class="chain">
+          <div class="stage">
+            <span class="n">Stage 1</span>
+            <h4>Two tabs are open</h4>
+            <p>The same person has the application in two browser tabs, both working normally.</p>
+          </div>
+          <div class="link"></div>
+          <div class="stage">
+            <span class="n">Stage 2</span>
+            <h4>The access token expires</h4>
+            <p>Short-lived by design, so this is the normal case rather than an error.</p>
+          </div>
+          <div class="link"></div>
+          <div class="stage">
+            <span class="n">Stage 3</span>
+            <h4>Both tabs try to continue</h4>
+            <p>Each tab independently attempts to renew the session at the same moment.</p>
+            <div class="outcome"><b>System:</b> a tab can coordinate with itself, but not with another tab.</div>
+          </div>
+          <div class="link open"></div>
+          <div class="stage terminus blocked">
+            <span class="n">Stage 4 &mdash; undecided</span>
+            <h4>One tab must not break</h4>
+            <div class="oq">
+              <b>SEC-5</b>
+              How the backend tolerates two simultaneous renewals. Deferred to Phase 1 planning. The product expectation is that the person notices nothing; the mechanism is not chosen.
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="isolation">
+    <p class="big">An advisor must not be able to tell that another advisor's clients exist.</p>
+    <p class="small">Not filtered out of a list, but undiscoverable. A direct request for someone else's client answers exactly the way it answers for a client who was never created. Every scoping note on every stage above is enforced in the backend; these chains are a reading aid, never the control.</p>
+  </div>
+
+  <div class="openlist">
+    <h2>Where the paths stop</h2>
+    <p class="note">Every open item that touches a stage above. None is decided here; each belongs to the project owner.</p>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr><th scope="col">Open item</th><th scope="col">Question</th><th scope="col">Stage</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">OQ-3</th><td>Does a reassigned client's previous advisor keep sight of the history they recorded?</td><td class="where">J-2, stage 4</td></tr>
+          <tr><th scope="row">OQ-8</th><td>Exact rule set for rejecting a sale larger than the position held.</td><td class="where">J-4, stage 4b</td></tr>
+          <tr><th scope="row">OQ-10</th><td>Must an advisor confirm funding before a purchase is accepted?</td><td class="where">J-3, stage 3</td></tr>
+          <tr><th scope="row">OQ-13</th><td>May an advisor manage securities?</td><td class="where">Advisor track</td></tr>
+          <tr><th scope="row">OQ-18</th><td>May one person hold more than one role at the same time?</td><td class="where">All tracks</td></tr>
+          <tr><th scope="row">OQ-19</th><td>May an administrator record transactions? Segregation of duties argues no; a correction path argues yes.</td><td class="where">J-3, J-4</td></tr>
+          <tr><th scope="row">OQ-20</th><td>May a client update their own profile details?</td><td class="where">Client track</td></tr>
+          <tr><th scope="row">OQ-21</th><td>May an advisor create a client assigned to themselves?</td><td class="where">Advisor track</td></tr>
+          <tr><th scope="row">OQ-22</th><td>How do credentials reach a newly created user?</td><td class="where">J-1, stage 4</td></tr>
+          <tr><th scope="row">SEC-5</th><td>How does the backend tolerate two tabs renewing a session at the same moment?</td><td class="where">J-6, stage 4</td></tr>
+          <tr><th scope="row">SEC-10</th><td>Does deactivation end a session that is already open?</td><td class="where">J-7, stage 3</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <footer>
+    <p>Temporary review artefact. Derived entirely from <code>docs/product/user-roles-and-journeys.md</code> sections 1 to 3. No new requirement, decision or approval is introduced here. Where the two disagree, the Markdown wins.</p>
+    <p>Roles and journeys marked Confirmed or Proposed there keep that status here. Phase 0 remains open.</p>
+  </footer>
+
+</div>

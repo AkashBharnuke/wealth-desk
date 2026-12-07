@@ -192,7 +192,7 @@ name" — at the cost of more routes.
 | `POST` | `/api/clients/{id}/accounts` | Open an account | `OQ-10` |
 | `GET` | `/api/accounts/{id}/transactions` | History | — |
 | `POST` | `/api/accounts/{id}/transactions` | Record BUY or SELL | `OQ-6`–`OQ-9` |
-| `GET` | `/api/accounts/{id}/holdings` | Net holdings | `OQ-12` |
+| `GET` | `/api/accounts/{id}/holdings` | Net holdings, derived from the ledger | `ARCH-15` settled |
 | `GET` | `/api/accounts/{id}/portfolio` | Valuation and allocation | `OQ-15` |
 
 Nesting account creation under a client (`/clients/{id}/accounts`) makes the

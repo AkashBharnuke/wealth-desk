@@ -218,13 +218,29 @@ Given a transaction recording that fails partway · When the account is
 inspected afterward · Then neither the transaction nor any derived effect is
 present.
 
-### `AC-40.1` — Concurrent SELLs cannot oversell (`FR-40`, `NFR-15`, `R-5`)
+### `AC-40.1` — Concurrent SELLs cannot oversell (`FR-40`, `NFR-15`, `NFR-47`, `R-5`)
 Given an account holding exactly 100 units · When two SELL requests of 60 each
-are submitted concurrently · Then exactly one succeeds, one is rejected, and
-the final net holding is exactly 40 — never negative.
+are submitted concurrently · Then exactly one succeeds, one is rejected with
+`BUSINESS_RULE_VIOLATION`, and the final net holding derived from the ledger is
+exactly 40 — never negative.
+
 Rationale: this fails under a naive read-then-write even inside a transaction,
-because READ COMMITTED lets both reads see 100. It must be tested with genuine
-concurrency, not sequentially.
+because READ COMMITTED lets both reads see 100.
+
+**This criterion is a condition of `ARCH-15`.** Ledger-derived holdings place
+the no-oversell guarantee in application logic holding a lock rather than in a
+schema constraint, so until this test exists and passes with **genuine
+parallelism**, the guarantee is designed but unproven. A sequentially executed
+version of this test passes against code that oversells in production, which
+makes it worse than no test.
+
+### `AC-40.2` — Independent accounts are not serialized (`FR-40`, `R-16`)
+Given two different accounts each holding 100 units · When a SELL is submitted
+concurrently against each · Then both succeed.
+Confirms the lock scope does not extend beyond the account it protects.
+**Pending `ARCH-20`** — under Option A, a companion test asserting that two
+*securities within one account* also proceed concurrently would fail by design,
+and must not be written as though it should pass.
 
 ### `AC-b.2` — Non-positive quantity is rejected (`BR-19`)
 Given a valid account and security · When a transaction is attempted with
@@ -320,17 +336,99 @@ state.
 
 ---
 
+## 6a. Observability
+
+### `AC-56.1` — Every response carries a correlation ID (`FR-56`)
+Given any API request without a correlation header · When the response is
+inspected · Then it carries a correlation identifier header, and that same
+identifier appears in the log records produced by the request.
+
+### `AC-56.2` — An inbound correlation ID is reused (`FR-56`, `FR-58`)
+Given a request carrying a valid correlation header · When it is processed ·
+Then the same identifier is used in logs and returned in the response, so the
+request can be traced across a proxy hop.
+
+### `AC-56.3` — A malformed inbound correlation ID is not trusted (`BR-29`)
+Given a request whose correlation header contains newlines, control characters
+or an over-long value · When it is processed · Then the value is rejected or
+replaced rather than written verbatim into log output.
+
+### `AC-57.1` — Credentials never reach the logs (`FR-57`, `NFR-44`, `R-18`)
+Given a sign-in request with a known password, and an authenticated request
+carrying a bearer token and a cookie · When the log output produced by both is
+inspected · Then it contains none of: the password, the access token, the
+refresh token, the cookie value, or the `Authorization` header value.
+
+### `AC-57.2` — A database error does not leak parameters (`BR-31`)
+Given a query that fails with a driver error carrying the statement and its
+parameter values · When the failure is logged · Then the log contains the
+message and stack but not the parameter values.
+
+### `AC-58.1` — A request is traceable across layers (`FR-58`)
+Given a request that passes through a controller, a service and a repository ·
+When its log records are collected by correlation identifier · Then records
+from all three layers are present and attributable to that one request.
+
+### `AC-52.2` — Error detail is logged but not returned (`NFR-45`)
+Given an unexpected server-side failure · When both the response and the log
+output are inspected · Then the log contains the stack trace and the response
+contains none of it.
+
+---
+
+## 6b. Authentication initialization
+
+### `AC-59.1` — No login flash while restoring a session (`FR-59`, `BR-32`)
+Given a user with a valid refresh session · When the application is reloaded ·
+Then the login experience is never presented at any point before the
+authenticated view appears.
+
+### `AC-60.1` — Protected content waits for initialization (`FR-60`)
+Given a reload directly onto a protected route · When rendering is observed
+from application start · Then no content requiring an authenticated identity
+is rendered before initialization settles.
+
+### `AC-61.1` — Initialization always settles (`FR-61`)
+Given each of: refresh succeeds · refresh returns an invalid-token error ·
+refresh returns a server error · refresh never responds · When the application
+starts in each case · Then initialization settles into either authenticated or
+unauthenticated in every case, and the application is never left indefinitely
+pending.
+
+### `AC-62.1` — The three states are distinguishable (`FR-62`)
+Given the application at start, after a successful refresh, and after a failed
+refresh · When the exposed authentication state is inspected at each point ·
+Then the three are distinct, and initialization-pending is not reported as
+unauthenticated.
+
+### `AC-63.1` — All refresh failures resolve identically (`FR-63`)
+Given a refresh attempt that fails because the session is absent, expired,
+invalid, revoked, or unreachable · When each case is exercised · Then every one
+resolves to the unauthenticated state and presents the login experience.
+
+### `AC-63.2` — Bootstrap does not race an early request (`BR-33`, `AC-8.1`)
+Given an application start that triggers a bootstrap refresh while an early
+protected request also triggers one · When both proceed · Then exactly one
+refresh-token rotation occurs and the user is not signed out.
+
+---
+
 ## 7. Coverage status
 
 | Area | Writable now | Blocked | Blocking IDs |
 |---|---|---|---|
 | Authentication | 12 | 3 | `SEC-4`, `SEC-5`, `SEC-10`, `OQ-5` |
+| Authentication initialization | 6 | 0 | — |
 | User management | 6 | 0 | — |
 | Client isolation | 6 | 1 | `SEC-9`, `OQ-3` |
-| Transactions | 9 | 2 | `OQ-8`, `OQ-9`, `ARCH-7` |
+| Transactions | 10 | 2 | `OQ-8`, `OQ-9`, `ARCH-7`, partially `ARCH-20` |
 | Portfolio | 2 | 3 | `OQ-6`, `OQ-14`, `OQ-15` |
+| Observability | 6 | 0 | — |
 | Cross-cutting | 6 | 0 | — |
 
-The portfolio area is the least verifiable, because `OQ-6` and `OQ-15` govern
-what the correct numbers even are. It is therefore the area where guessing
-would be most expensive.
+The portfolio area remains the least verifiable, because `OQ-6` and `OQ-15`
+govern what the correct numbers even are. It is therefore the area where
+guessing would be most expensive.
+
+The authentication-initialization and observability criteria are fully writable:
+`ARCH-18` and `ARCH-19` are approved, so nothing blocks them.

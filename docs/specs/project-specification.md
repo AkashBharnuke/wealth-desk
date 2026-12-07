@@ -72,8 +72,9 @@ Real brokerage integration. Actual financial transactions. Real market data.
 
 ## 3. Open product questions (`OQ-n`)
 
-**All UNRESOLVED.** Each changes schema or behavior if guessed wrong. Ordered
-roughly by impact.
+**UNRESOLVED except where marked CLOSED.** Each changes schema or behavior if
+guessed wrong. Ordered roughly by impact. Resolution deadlines are in §7.3;
+phase numbers there use the implementation plan's current numbering.
 
 ### 3.1 Identity and client model
 
@@ -115,7 +116,7 @@ with administrator approval. Determines whether a public
 **`OQ-5` · How does the first administrator exist?**
 Seed script, environment-driven bootstrap, or a one-time CLI command. Without
 an answer the system is unusable after a fresh migration.
-*Blocks:* Phase 2 of the implementation plan.
+*Blocks:* Phase 1 (users table and identity).
 
 **`OQ-22` · How are credentials delivered to a new user?**
 Administrator-set initial password, or an invitation flow. An invitation flow
@@ -316,7 +317,7 @@ for authentication initialization to settle. Resolves the bootstrap question
 previously left open in `../architecture/system-architecture.md` §9.
 
 Full lifecycle:
-`../architecture/security/authentication-and-authorization.md` §9.
+`../architecture/security/authentication-and-authorization.md` §8.
 
 #### `ARCH-15` · Holdings and concurrent SELL safety — APPROVED with conditions
 
@@ -340,6 +341,97 @@ Full analysis, locking options and the `CHECK`-constraint explanation:
 `../architecture/database/database-design.md` §3.2.
 
 ---
+
+#### `SEC-1` · Token storage — APPROVED
+
+**Access token in Angular application memory; refresh token in an HttpOnly
+cookie.** Supersedes the open recommendation; `SEC-1` is closed.
+
+Binding principles:
+
+| Principle | Consequence |
+|---|---|
+| Access token held in Angular memory only | Never `localStorage`, `sessionStorage`, or a readable cookie (`BR-4`). A reload has no token and must silently refresh — this is why `ARCH-19` exists. |
+| Refresh token delivered via HttpOnly cookie | Script cannot read it, so an XSS cannot exfiltrate a long-lived credential |
+| Refresh tokens stored **hashed** server-side | A database disclosure yields no usable tokens (`SEC-3` recommendation now load-bearing) |
+| Refresh-token **rotation** | Each use issues a new token and invalidates the presented one (`FR-4`, `BR-2`) |
+| **Token-family lineage** with reuse detection and revocation | Requires a lineage column; reuse of a rotated token revokes the family (`SEC-4` recommendation now load-bearing) |
+| Documented Angular bootstrap lifecycle preserved | `ARCH-19`; three states, protected routes wait |
+| Concurrent refresh must not storm | Single-flight on the frontend plus backend tolerance (`SEC-5`, still open) |
+| Cookie security, CSRF defense, Origin validation, production `Secure` | Per the security specification |
+
+Two consequences the owner should see stated plainly:
+
+1. **This decision promotes `SEC-3` and `SEC-4` from recommendations to
+   requirements.** Hashed storage and family lineage are named in the approval,
+   so they are no longer open — both are recorded as closed below. `SEC-4` in
+   particular adds a **lineage column** to the refresh-token schema, which must
+   exist before Phase 1 writes that table.
+2. **`SEC-5` remains open and is now the only unresolved piece of the refresh
+   path.** The approval requires that concurrent refresh "must not create
+   refresh storms", but frontend single-flight cannot coordinate across browser
+   tabs. The backend tolerance mechanism — grace window or atomic
+   single-winner — is still a decision. Without it, two tabs refreshing
+   simultaneously can trip family revocation and sign the user out
+   (`R-6`, `AC-8.1`).
+
+Design detail: `../architecture/security/authentication-and-authorization.md`.
+
+#### `ARCH-20` · SELL locking strategy — APPROVED
+
+**Parent investment account row locking.** Option B (advisory locks) is
+rejected.
+
+Approved workflow, in this exact order:
+
+```text
+1. BEGIN
+2. Lock the parent investment account row (SELECT ... FOR UPDATE)
+3. Derive available quantity from the transaction ledger
+4. Validate the requested SELL quantity
+5. INSERT the transaction if valid
+6. COMMIT on success
+7. ROLLBACK on failure
+```
+
+Binding implementation requirements:
+
+| Requirement | Why it is binding |
+|---|---|
+| All operations use the **same explicit `pg` client** and one database transaction | A repository that takes its own pooled connection holds the lock on a different connection from the insert — the lock then protects nothing, and every single-threaded test still passes |
+| The lock is acquired **before** reading the ledger | Locking after the read leaves the original race intact |
+| **Do not** substitute advisory locks | Rejected: a hashed key can collide or diverge between call sites and still succeed, silently disabling mutual exclusion |
+| **Do not** move the lock after the ledger read | Same as above, stated separately because it is the most likely refactoring mistake |
+| A **genuine parallel** integration test validates oversell prevention | `AC-40.1`, `NFR-47`. A sequential test passes against code that oversells. |
+
+**Accepted trade-off, documented rather than hidden:** account-level locking
+serializes *all* transactions within one account, **including transactions
+involving different securities**. A SELL of security X blocks a concurrent SELL
+of security Y in the same account. This reduced concurrency is an accepted MVP
+trade-off (`R-16`); at the expected scale (`NFR-19`: single instance, tens of
+users) it is not a practical constraint. Revisit only on measurement.
+
+Rationale and the full Option A/B comparison:
+`../architecture/database/database-design.md` §3.2.
+
+#### `ARCH-21` · Git branch strategy — APPROVED
+
+**`dev` is the active development and integration branch. `main` is the stable
+baseline.**
+
+| Rule | Detail |
+|---|---|
+| Active branch | `dev` — ongoing development and integration |
+| Stable baseline | `main` — preserved; not the working branch |
+| History | **Never** rewrite, reset, amend, or force-push existing history |
+| Before changes | Inspect actual repository state; never assume a prior report still holds |
+| Uncommitted work | Never overwrite uncommitted changes |
+| Merges and disruptive operations | Require **explicit owner approval** |
+
+Observed state at approval time: `main`, `dev` and `origin/main` all point at
+`c561420`, so the branches have not yet diverged.
+
+Full workflow: `../../CLAUDE.md` §7.
 
 ### 4.1 Open architecture decisions
 
@@ -385,21 +477,12 @@ and CORS behave identically in both environments.
 > earlier recommendation to start with `console` is withdrawn: centralized
 > structured logging is now a project-wide requirement from Phase 1.
 
-**`ARCH-20` · SELL locking strategy.** UNRESOLVED — recommendation pending
-approval.
+> **`ARCH-20` is APPROVED and CLOSED.** Parent investment account row locking.
+> Full text in §4.0 (`ARCH-20`). Option B (advisory locks) is rejected; the
+> comparison is retained in
+> `../architecture/database/database-design.md` §3.2.4 as historical context.
 
-Which lock serializes concurrent SELL validation:
-
-- **A** — parent account row lock (`SELECT ... FOR UPDATE` on the account).
-- **B** — transaction-level advisory lock keyed on account + security.
-
-*Recommendation:* **Option A for MVP.** Full comparison, key-generation
-concerns and the upgrade path:
-`../architecture/database/database-design.md` §3.2.
-*Blocks:* Phase 9 implementation of `FR-40`.
-*Must be resolved by:* Phase 9.
-
-### 4.1 Delegated architecture decisions
+### 4.1a Delegated architecture decisions
 
 These `ARCH-n` IDs are registered here to keep the namespace single-owned, but
 their full text lives with the design they belong to. This index is
@@ -442,8 +525,26 @@ Single-owned by this document. One row per ID, no gaps unexplained.
 | `ARCH-16` | Constraint and index naming | Open | DB design §6 |
 | `ARCH-17` | Validation library — Zod | **Approved** | §4.0 |
 | `ARCH-18` | Logging — Pino | **Approved** | §4.0 |
-| `ARCH-19` | Auth bootstrap — `isReady` | **Approved** | §4.0; auth design §9 |
-| `ARCH-20` | SELL locking strategy | Open — recommendation | §4.1; DB design §3.2 |
+| `ARCH-19` | Auth bootstrap — `isReady` | **Approved** | §4.0; auth design §8 |
+| `ARCH-20` | SELL locking — parent account row lock | **Approved** | §4.0; DB design §3.2 |
+| `ARCH-21` | Git branch strategy — `dev` active, `main` baseline | **Approved** | §4.0; `CLAUDE.md` §7 |
+
+### 4.3 `SEC-n` namespace index
+
+| ID | Subject | Status | Authoritative text |
+|---|---|---|---|
+| `SEC-1` | Token storage — memory + HttpOnly cookie | **Approved** | §4.0 |
+| `SEC-2` | Token lifetimes | Open — recommendation | §5 |
+| `SEC-3` | Token storage format — hashed | **Closed by `SEC-1`** | §5 |
+| `SEC-4` | Reuse response — family revocation | **Closed by `SEC-1`** | §5 |
+| `SEC-5` | Concurrent refresh — backend tolerance | **Open** | §5 |
+| `SEC-6` | Password hashing | Open — recommendation | §5 |
+| `SEC-7` | Password policy | Open — recommendation | §5 |
+| `SEC-8` | Rate limiting | Open — recommendation | §5 |
+| `SEC-9` | 403 or 404 cross-tenant | Open — recommendation | §5 |
+| `SEC-10` | Deactivation semantics | **Open** | §5 |
+| `SEC-11` | Audit logging scope | **Open** | §5 |
+| `SEC-12` | Development secret management | Open — recommendation | §5 |
 
 ---
 
@@ -451,41 +552,71 @@ Single-owned by this document. One row per ID, no gaps unexplained.
 
 **All UNRESOLVED.** Several are expensive to change after implementation.
 
-**`SEC-1` · Where does the refresh token live?** Highest-impact security
-decision.
-
-| Option | XSS exposure | CSRF exposure | Complexity |
-|---|---|---|---|
-| `localStorage` | **Exposed** — any XSS steals a long-lived credential | None | Lowest |
-| `httpOnly` cookie | Protected | **Needs CSRF defense** | Medium |
-
-*Recommendation:* `httpOnly`, `Secure`, `SameSite=Strict` cookie scoped to the
-refresh endpoint path, with the access token held **in memory only**, never
-persisted. `SameSite=Strict` on a narrow path neutralizes CSRF there without a
-token-pairing scheme.
-*Cost:* a page reload loses the in-memory access token and must silently
-refresh during application bootstrap, which requires a defined loading state.
-*Blocks:* `PR-3`, frontend auth architecture, API contracts.
+> **`SEC-1` is APPROVED and CLOSED.** Access token in Angular memory; refresh
+> token in an HttpOnly cookie. Full text in §4.0 (`SEC-1`). The options
+> comparison that led here is retained in
+> `../architecture/security/authentication-and-authorization.md` §2 as
+> historical context.
 
 **`SEC-2` · Token lifetimes.** *Recommendation:* 15-minute access token,
 7-day refresh token with rotation.
 
-**`SEC-3` · Refresh token storage format.** *Recommendation:* store a SHA-256
-hash of the opaque token, never the token itself, so a leaked database dump
-yields no usable tokens.
+> **`SEC-3` is CLOSED — RESOLVED by the `SEC-1` approval**, which names
+> "refresh tokens stored hashed server-side". Store a hash of the opaque token,
+> never the token itself, so a leaked database dump yields no usable tokens.
+> A fast hash is correct here: the token is high-entropy random, so a
+> deliberately slow hash would add refresh latency for no security gain —
+> unlike passwords, which need `SEC-6` slowness.
 
-**`SEC-4` · Rotation reuse detection.** Presenting an already-rotated refresh
-token indicates theft. *Recommendation:* revoke the **entire token family** for
-that user, not just the one token. This forces a lineage column
-(`family_id` or `replaced_by`) into the schema — rotation alone does not detect
-theft; detection comes from noticing reuse.
+> **`SEC-4` is CLOSED — RESOLVED by the `SEC-1` approval**, which names
+> "token-family lineage and reuse detection/revocation". Reuse of an
+> already-rotated token indicates theft; the response is to revoke the
+> **entire token family**, not just that token. Rotation alone does not detect
+> theft — detection comes from noticing reuse.
+> **Schema consequence:** this requires a lineage column (`family_id`, or
+> `replaced_by` forming a chain) on the refresh-token table. It must exist when
+> that table is first created in Phase 1, not added later to a table holding
+> live sessions.
 
-**`SEC-5` · Concurrent refresh.** Called out explicitly in the brief. Two
-parallel 401s must not trigger two rotations, or one tab logs the user out.
-Needs both a frontend mechanism (a shared in-flight refresh, or a request
-queue) and a server-side decision on whether a token rotated moments ago still
-works once (a grace window).
-*Blocks:* `PR-4`, `J-6`.
+**`SEC-5` · Concurrent refresh.** UNRESOLVED — **deferred to Phase 1 planning
+by owner decision.**
+
+Two tabs, one expired access token, two simultaneous refreshes with the same
+token. Under strict rotation the second is a reuse, which under `SEC-4` family
+revocation signs the user out — a false positive on entirely legitimate
+behavior (`J-6`, `R-6`).
+
+**Neither approach is approved. Neither may be implemented** until the owner
+approves one explicitly.
+
+| Option | Mechanism | Trade-off |
+|---|---|---|
+| Grace window | A token rotated within N seconds may be reused once, returning the same successor | Small window in which a stolen token works; simple |
+| Atomic single-winner | A conditional update means exactly one request rotates; losers wait and receive the successor | No weakened window; more intricate |
+
+Why this is consequential rather than optional: the approved `SEC-1` requires
+that concurrent refresh not create refresh storms. Frontend single-flight
+handles multiple requests **within one tab**, but separate tabs do not share an
+in-memory refresh promise, so backend tolerance is the only mechanism that can
+deliver the approved requirement. Frontend coordination is an optimization;
+backend tolerance is the correctness guarantee.
+
+**Phase 1 planning must present**, for owner decision:
+
+| Required in the presentation |
+|---|
+| Grace-window approach |
+| Atomic single-winner approach |
+| Cross-tab concurrency implications |
+| Security implications |
+| Implementation complexity |
+| Failure and recovery scenarios |
+| Recommended MVP approach, with justification |
+
+*Blocks:* `PR-4`, `FR-8`, `AC-8.1`, `J-6`.
+*Must be resolved by:* **Phase 1**, with explicit owner approval before
+implementation.
+
 
 **`SEC-6` · Password hashing.** bcrypt versus Argon2id. Argon2id is the current
 recommendation but needs native compilation, which interacts badly with Alpine
@@ -561,35 +692,39 @@ on as though approved.
 | `ARCH-17` | Zod validation |
 | `ARCH-18` | Pino centralized logging |
 | `ARCH-19` | `isReady` authentication bootstrap |
+| `ARCH-20` | SELL locking — parent investment account row lock |
+| `ARCH-21` | Git strategy — `dev` active, `main` stable baseline |
+| `SEC-1` | Access token in Angular memory; refresh token in HttpOnly cookie |
+| `SEC-3` | Refresh tokens stored hashed — closed by `SEC-1` |
+| `SEC-4` | Token-family lineage with reuse revocation — closed by `SEC-1` |
 | `OQ-12` | Closed — resolved by `ARCH-15` |
 
-**Phase 1 is unblocked.**
+**Phase 1 is unblocked** on decisions. The remaining prerequisite is the host
+toolchain upgrade (`R-14`).
 
 ### 7.2 Recommendation awaiting approval
 
 A recommendation is **not** approval. These may be built against only once the
-owner confirms, or where the phase has not yet been reached.
+owner confirms. Phase numbers refer to the four-phase roadmap in
+`../architecture/implementation-plan.md`.
 
 | ID | Recommendation | Needed by |
 |---|---|---|
-| `ARCH-20` | Option A — parent account row lock for MVP | Phase 9 |
-| `ARCH-4` | Hand-rolled forward-only migration runner | Phase 2 |
-| `ARCH-6` | `node:test` + Supertest; transaction-rollback integration tests | Phase 2 |
-| `ARCH-7` | `NUMERIC(19,4)` money, `NUMERIC(18,6)` quantity | Phase 2 |
-| `ARCH-9` | Nginx in front in development too | Phase 1 |
-| `SEC-1` | `httpOnly` `SameSite=Strict` refresh cookie, access token in memory | Phase 3 |
-| `SEC-2` | 15-minute access, 7-day refresh | Phase 3 |
-| `SEC-3` | SHA-256 hash of the opaque token | Phase 2 |
-| `SEC-4` | Revoke the whole token family on reuse | Phase 2 (schema) |
-| `SEC-6` | bcrypt cost 12 | Phase 3 |
-| `SEC-7` | Minimum 12 characters, no composition rules | Phase 3 |
-| `SEC-8` | Rate limit login and refresh, in Nginx | Phase 3 |
-| `SEC-9` | 404 for cross-tenant access | Phase 4 |
-| `SEC-12` | `.env` plus committed `.env.example` | Phase 1 |
+| `ARCH-4` | Hand-rolled forward-only migration runner | **Phase 1** |
+| `ARCH-6` | `node:test` + Supertest; transaction-rollback integration tests | **Phase 1** |
+| `ARCH-7` | `NUMERIC(19,4)` money, `NUMERIC(18,6)` quantity | **Phase 1** |
+| `ARCH-9` | Nginx in front in development too | **Phase 1** |
+| `ARCH-11` | Identifier type — UUID or `BIGSERIAL` | **Phase 1** |
+| `SEC-2` | 15-minute access, 7-day refresh | **Phase 1** |
+| `SEC-6` | bcrypt cost 12 | **Phase 1** |
+| `SEC-7` | Minimum 12 characters, no composition rules | **Phase 1** |
+| `SEC-8` | Rate limit login and refresh, in Nginx | **Phase 1** |
+| `SEC-9` | 404 for cross-tenant access | **Phase 2** |
+| `SEC-12` | `.env` plus committed `.env.example` | **Phase 1** |
 
-`SEC-1` is the most consequential: it shapes the entire frontend auth layer,
-and `ARCH-19` already assumes it (the `isReady` gate exists **because** the
-access token is memory-only and a reload must silently refresh).
+Phase 1 now carries most of these, because it owns authentication, the database
+foundation and the container stack. They should be resolved during the Phase 1
+planning step rather than discovered mid-implementation.
 
 ### 7.3 Genuinely unresolved product questions
 
@@ -598,50 +733,63 @@ answered.
 
 | ID | Decision required | Why it matters | Resolve by |
 |---|---|---|---|
-| `OQ-1` | Is a client a user, or a record about a person? | Changes every ownership predicate in the repository layer | **Phase 6** |
-| `OQ-2` | One advisor per client, or many? | `advisor_id` column versus join table | **Phase 6** |
-| `OQ-3` | Is advisor-assignment history required? | Needs an immutable `created_by_user_id` on transactions | **Phase 6** |
-| `OQ-4` | Who may self-register? | Determines whether a public register endpoint exists | **Phase 3** |
-| `OQ-5` | First-administrator bootstrap | System is unusable after a fresh migration without it | **Phase 2** |
-| `OQ-6` | Average cost, FIFO or LIFO? | **Different schemas**, not different functions | **Phase 9** |
-| `OQ-7` | Fractional shares? | Quantity column type and every quantity constraint | **Phase 2** |
-| `OQ-8` | May a SELL exceed holdings? | `BR-23`; the rule `ARCH-15` enforces | **Phase 9** |
-| `OQ-9` | Are transactions editable after recording? | Immutability assumed by `ARCH-15`; confirm | **Phase 9** |
-| `OQ-10` | Is cash tracked? | Adds deposits, withdrawals, funding validation — real scope increase | **Phase 8** |
-| `OQ-11` | Multi-currency? | Mixing currencies without FX silently corrupts totals | **Phase 8** |
-| `OQ-13` | Who manages the securities master? | Permission matrix, API surface | **Phase 7** |
-| `OQ-14` | Mock price source — column, history table, or generator? | A history table is needed for any time-series view later | **Phase 7** |
-| `OQ-15` | Exact portfolio formulas | Determines what the correct numbers even are | **Phase 10** |
-| `OQ-17` | Hard or soft delete? | Financial records normally never hard-delete | **Phase 2** |
-| `OQ-18` | Multiple roles per user? | `role` column versus join table | **Phase 2** |
-| `OQ-19` | May an administrator record transactions? | Segregation of duties | **Phase 9** |
-| `OQ-20` | May a client update their own profile? | Permission matrix | **Phase 6** |
-| `OQ-21` | Advisor self-assignment on client creation? | `FR-22` behavior | **Phase 6** |
-| `OQ-22` | How are credentials delivered to a new user? | Invitation flow would need email, currently out of scope | **Phase 6** |
-| `SEC-5` | Backend concurrent-refresh tolerance | `ARCH-19` handles the frontend half only | **Phase 3** |
-| `SEC-10` | Deactivation — immediate or on expiry? | `AC-11.1` needs opposite assertions per option | **Phase 3** |
-| `SEC-11` | Audit logging in initial scope? | `PR-10`, `FR-55` | **Phase 6** |
+| `OQ-1` | Is a client a user, or a record about a person? | Changes every ownership predicate in the repository layer | **Phase 2** |
+| `OQ-2` | One advisor per client, or many? | `advisor_id` column versus join table | **Phase 2** |
+| `OQ-3` | Is advisor-assignment history required? | Needs an immutable `created_by_user_id` on transactions | **Phase 2** |
+| `OQ-4` | Who may self-register? | Determines whether a public register endpoint exists | **Phase 1** |
+| `OQ-5` | First-administrator bootstrap | System is unusable after a fresh migration without it | **Phase 1** |
+| `OQ-6` | Average cost, FIFO or LIFO? | **Different schemas**, not different functions | **Phase 3** |
+| `OQ-7` | Fractional shares? | Quantity column type and every quantity constraint | **Phase 1** |
+| `OQ-8` | May a SELL exceed holdings? | `BR-23`; the rule `ARCH-15` enforces | **Phase 3** |
+| `OQ-9` | Are transactions editable after recording? | Immutability assumed by `ARCH-15`; confirm | **Phase 3** |
+| `OQ-10` | Is cash tracked? | Adds deposits, withdrawals, funding validation — real scope increase | **Phase 2** |
+| `OQ-11` | Multi-currency? | Mixing currencies without FX silently corrupts totals | **Phase 2** |
+| `OQ-13` | Who manages the securities master? | Permission matrix, API surface | **Phase 2** |
+| `OQ-14` | Mock price source — column, history table, or generator? | A history table is needed for any time-series view later | **Phase 2** |
+| `OQ-15` | Exact portfolio formulas | Determines what the correct numbers even are | **Phase 3** |
+| `OQ-17` | Hard or soft delete? | Financial records normally never hard-delete | **Phase 1** |
+| `OQ-18` | Multiple roles per user? | `role` column versus join table | **Phase 1** |
+| `OQ-19` | May an administrator record transactions? | Segregation of duties | **Phase 3** |
+| `OQ-20` | May a client update their own profile? | Permission matrix | **Phase 2** |
+| `OQ-21` | Advisor self-assignment on client creation? | `FR-22` behavior | **Phase 2** |
+| `OQ-22` | How are credentials delivered to a new user? | Invitation flow would need email, currently out of scope | **Phase 2** |
+| `SEC-5` | Backend concurrent-refresh tolerance | `ARCH-19` handles the frontend half only | **Phase 1** |
+| `SEC-10` | Deactivation — immediate or on expiry? | `AC-11.1` needs opposite assertions per option | **Phase 1** |
+| `SEC-11` | Audit logging in initial scope? | `PR-10`, `FR-55` | **Phase 2** |
 
 **`OQ-16` remains intentionally vacant** (§3.6). Not reused.
 
 ### 7.4 Implementation details — decide at implementation time
 
 No architectural weight; recorded so they are not mistaken for open
-architecture. `ARCH-11` (identifier type) is the exception — it touches every
-table and should be settled by Phase 2.
+architecture: `ARCH-12`, `ARCH-13`, `ARCH-14`, `ARCH-16`.
 
-`ARCH-12`, `ARCH-13`, `ARCH-14`, `ARCH-16`.
+`ARCH-11` (identifier type) is **not** in this category — it touches every
+table and is listed in §7.2 as a Phase 1 decision.
 
 ---
 
-## 7a. Immediate Phase 1 prerequisite
+## 7a. Immediate Phase 1 prerequisite — environment, not a decision
 
-Not a decision — an environment task. See `R-14`:
+See `R-14`. Verified 2026-12-07:
 
-The host has Angular CLI 17.3.17 on Node 22.19.0, which the Angular CLI itself
-reports as unsupported. Phase 1 must begin by upgrading host Node to 24.15.0 or
-later and installing Angular CLI 22. The approved stack cannot be scaffolded on
-the toolchain as currently installed.
+| Component | Installed | Required | Status |
+|---|---|---|---|
+| Node.js | 22.19.0 | `>=24.15.0 <25` (`ARCH-1`) | **Fails** |
+| Angular CLI | 17.3.17 | 22.x | **Fails** |
+| npm | 10.9.3 | bundled with Node 24 | Will update with Node |
+| Docker Engine | 29.9.3 | any current | OK |
+| Docker Compose | v5.7.0 | v2+ | OK |
+| Host `psql` | 15.17 | not required | OK — `R-2` convention |
+
+Angular 22 declares `node: ^22.22.3 || ^24.15.0 || >=26.0.0`. The installed
+22.19.0 fails **both** viable branches: it is below `22.22.3` on the 22 line,
+and not on the 24 line at all. `ARCH-1` approves Node 24, so the target is
+**24.15.0 or later**.
+
+Phase 1 must therefore begin with a host upgrade: Node to 24.15.0+ and Angular
+CLI 22. The approved stack cannot be scaffolded on the toolchain as installed.
+No software is installed or upgraded as part of Phase 0.
 
 ---
 

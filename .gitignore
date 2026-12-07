@@ -37,3 +37,6 @@ desktop.ini
 # Local database volumes (see infra/README.md)
 infra/data/
 *.sqlite
+
+jot_board.md
+AUDIT_TRACKER.md

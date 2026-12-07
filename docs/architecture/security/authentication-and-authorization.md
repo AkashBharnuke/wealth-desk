@@ -2,20 +2,22 @@
 
 **Owner:** `docs/architecture/`. Technical design of the security model.
 
-**Status: mostly Proposed. No auth code exists.**
+**Status: the token model is approved. No auth code exists.**
 Required behavior is `FR-1`–`FR-14`, `FR-53` and `FR-59`–`FR-63`.
 
 | Element | Status |
 |---|---|
-| Bootstrap `isReady` lifecycle (§9) | **APPROVED** — `ARCH-19` |
-| Everything else — `SEC-1`–`SEC-12` | Proposed or unresolved (§10) |
+| **Token storage** (§2) | **APPROVED** — `SEC-1` |
+| **Hashed server-side storage** (§3) | **APPROVED** — `SEC-3`, closed by `SEC-1` |
+| **Family lineage and reuse revocation** (§3) | **APPROVED** — `SEC-4`, closed by `SEC-1` |
+| **Bootstrap `isReady` lifecycle** (§8) | **APPROVED** — `ARCH-19` |
+| **Concurrent refresh — backend tolerance** (§3) | **OPEN** — `SEC-5`, needed in Phase 1 |
+| Lifetimes, hashing, policy, rate limiting, 403/404, deactivation, audit | Proposed or unresolved (§9) |
 
-`ARCH-19` presupposes the `SEC-1` recommendation (access token in memory only).
-Approving `ARCH-19` makes `SEC-1` effectively load-bearing: the `isReady` gate
-exists **because** a reload has no token and must silently refresh. If `SEC-1`
-were decided the other way — refresh token in `localStorage` — the bootstrap
-phase would be largely unnecessary. `SEC-1` should therefore be confirmed
-explicitly rather than inherited.
+`SEC-1` and `ARCH-19` are mutually reinforcing: the `isReady` gate exists
+**because** the access token lives in memory only, so a reload has no token and
+must silently refresh. Both are now approved, so the bootstrap phase is not
+optional.
 
 ---
 
@@ -51,19 +53,24 @@ nobody reads while keeping the lookup anyway.
 
 ---
 
-## 2. Token storage — `SEC-1`, the decisive choice
+## 2. Token storage — APPROVED (`SEC-1`)
 
 | Option | XSS | CSRF | Reload survival | Complexity |
 |---|---|---|---|---|
 | Refresh in `localStorage` | **Exposed** — any XSS anywhere yields a 7-day credential | None | Automatic | Lowest |
 | Refresh in `httpOnly` cookie | Protected — script cannot read it | **Requires defense** | Needs silent refresh | Medium |
 
-### Recommendation
+### Approved decision
 
-- **Refresh token:** `httpOnly`, `Secure`, `SameSite=Strict` cookie, `Path`
-  scoped to the refresh endpoint only.
-- **Access token:** held **in memory only**. Never `localStorage`,
-  `sessionStorage`, or a non-`httpOnly` cookie (`BR-4`).
+- **Access token:** held in **Angular application memory only**. Never
+  `localStorage`, `sessionStorage`, or a script-readable cookie (`BR-4`).
+- **Refresh token:** delivered through an **HttpOnly** cookie, `Secure` in
+  production, `SameSite=Strict`, `Path` scoped to the refresh endpoint only.
+- Cookie security, CSRF defense, Origin validation and production `Secure`
+  settings follow this specification.
+
+The options table above is retained as historical context for why this was
+chosen, not as a live question.
 
 ### Reasoning
 
@@ -85,7 +92,7 @@ in logs or proxies handling normal traffic.
 
 1. A page reload begins with no access token and must silently refresh before
    the first protected call. This needs a defined bootstrap and readiness state
-   — see `system-architecture.md` §9.
+   — see `system-architecture.md` §10 and §8 below.
 2. `Secure` requires HTTPS, so local development needs either TLS or a
    documented exception (`NFR-11`).
 3. `SameSite=Strict` would block a refresh triggered by following an external
@@ -94,12 +101,13 @@ in logs or proxies handling normal traffic.
 
 ---
 
-## 3. Refresh-token lifecycle (Proposed)
+## 3. Refresh-token lifecycle — storage and rotation APPROVED
 
-### Storage (`SEC-3`)
+### Storage — APPROVED (`SEC-3`)
 
-Store a **SHA-256 hash** of the opaque token, never the token itself. A leaked
-database dump then yields no usable tokens, matching `NFR-4`.
+Store a **hash** of the opaque token, never the token itself. A leaked database
+dump then yields no usable tokens, matching `NFR-4`. Named in the `SEC-1`
+approval, so this is a requirement rather than a recommendation.
 
 A fast hash is correct here, unlike for passwords: the token is
 high-entropy random, so brute force is infeasible regardless, and it is checked
@@ -107,7 +115,7 @@ on every refresh where a deliberately slow hash would be a latency cost for no
 security gain. Passwords are low-entropy and need `SEC-6` slowness; random
 tokens do not.
 
-### Rotation and reuse detection (`SEC-4`)
+### Rotation and reuse detection — APPROVED (`SEC-4`)
 
 Rotation alone does not detect theft. If an attacker steals a refresh token and
 uses it, the legitimate user next refresh fails — but the system cannot tell
@@ -117,7 +125,7 @@ Detection comes from noticing **reuse of an already-rotated token**. That is an
 unambiguous signal: a correctly behaving client never presents a rotated token
 twice.
 
-**Recommendation: revoke the entire token family.**
+**Approved: revoke the entire token family.** Named in the `SEC-1` approval.
 
 ```text
 login ──> T1
@@ -134,8 +142,9 @@ the family signs out both parties; the legitimate user re-authenticates, the
 attacker cannot.
 
 **This requires a lineage column** (`family_id`, or `replaced_by` forming a
-chain) in the refresh-token table. It is therefore a schema decision, not a
-logic decision — see `../database/database-design.md` §2.3.
+chain) in the refresh-token table. It is therefore a schema requirement, not a
+logic detail, and the column must exist when the table is first created in
+Phase 1 — see `../database/database-design.md` §2.3.
 
 ### Concurrent refresh (`SEC-5`) — called out explicitly in the brief
 
@@ -160,9 +169,12 @@ Two options:
 | Grace window | A token rotated within N seconds may be reused once, returning the same successor | Small window where a stolen token works; simple |
 | Atomic single-winner | A conditional update means exactly one request rotates; losers wait and receive the successor | No weakened window; more intricate |
 
-Open for decision. The reason both layers are needed is worth stating plainly:
+**`SEC-5` is still open**, and the `SEC-1` approval makes it consequential
+rather than optional: the approval requires that concurrent refresh not create
+refresh storms, and frontend single-flight alone cannot deliver that across
+browser tabs. The reason both layers are needed is worth stating plainly —
 frontend coordination is an optimization, backend tolerance is the correctness
-guarantee. `AC-8.1` verifies it.
+guarantee. `AC-8.1` verifies it. Needed in Phase 1.
 
 ---
 
@@ -270,12 +282,12 @@ Applies to the login and refresh endpoints at minimum.
 
 ---
 
-## 9. Authentication bootstrap — APPROVED (`ARCH-19`)
+## 8. Authentication bootstrap — APPROVED (`ARCH-19`)
 
 The Angular application exposes an `isReady` state and protected navigation
 waits for authentication initialization to settle.
 
-### 9.1 Why a bootstrap phase exists at all
+### 8.1 Why a bootstrap phase exists at all
 
 A direct consequence of `SEC-1`. The access token lives **in memory only**, so
 a page reload — or opening a bookmarked deep link — starts with no token even
@@ -286,7 +298,7 @@ So the application cannot know whether it is authenticated until it has
 attempted a silent refresh. Rendering anything role-dependent before that
 completes means guessing.
 
-### 9.2 Approved lifecycle
+### 8.2 Approved lifecycle
 
 ```text
 1. Angular application starts
@@ -304,7 +316,7 @@ Step 4 is the load-bearing step. Guards must **await** readiness rather than
 reading a not-yet-populated auth state and concluding "unauthenticated" — which
 is exactly what produces the login-page flash.
 
-### 9.3 Three distinct states
+### 8.3 Three distinct states
 
 Two booleans cannot express this. An `isAuthenticated` flag alone conflates
 "not yet known" with "known to be anonymous", and that conflation **is** the
@@ -320,7 +332,7 @@ bug.
 `initializing`. It means "initialization has settled", not "a user is signed
 in".
 
-### 9.4 Required behavior
+### 8.4 Required behavior
 
 | Requirement | Why | Spec |
 |---|---|---|
@@ -331,7 +343,7 @@ in".
 | Handle refresh failure consistently | All four failure causes end in the same `unauthenticated` state | `FR-63` |
 | Coordinate concurrent refresh attempts | Prevents a refresh storm and the false-positive sign-out of §3 | `FR-8`, `AC-8.1` |
 
-### 9.5 Termination is a requirement, not an implementation detail
+### 8.5 Termination is a requirement, not an implementation detail
 
 "Do not leave the application indefinitely loading" needs explicit design,
 because the natural implementation does not guarantee it. If the refresh
@@ -351,7 +363,7 @@ Initialization must therefore settle on **every** path:
 A bounded timeout is required. Its value is an implementation detail; the
 guarantee that one exists is not.
 
-### 9.6 Interaction with concurrent refresh (`SEC-5`)
+### 8.6 Interaction with concurrent refresh (`SEC-5`)
 
 Bootstrap refresh and interceptor-driven refresh are the same operation and
 must share one coordination point. If application start fires a refresh while
@@ -362,7 +374,7 @@ user out during startup. This is `R-6` reached by a second route.
 The single-flight mechanism of §3 must therefore cover the bootstrap call too,
 not only post-401 refreshes.
 
-### 9.7 What this does not change
+### 8.7 What this does not change
 
 `FR-54` still holds: **route guards are UX, not security.** Waiting for
 `isReady` prevents a flash and a wrong-role render; it does not protect data.
@@ -371,24 +383,40 @@ enforcement (`CON-4`).
 
 ---
 
-## 10. Open decisions summary
+## 9. Open decisions summary
 
 All text and alternatives: `../../specs/project-specification.md`.
 
-| ID | Decision | Blocks |
-|---|---|---|
-| `SEC-1` | Refresh token storage | Phase 3, Phase 5, `PR-3` |
-| `SEC-2` | Token lifetimes | Phase 3 |
-| `SEC-3` | Token storage format | Schema |
-| `SEC-4` | Reuse response | **Schema** (lineage column) |
-| `SEC-5` | Concurrent refresh mechanism | `AC-8.1`, Phase 5 |
-| `SEC-6` | Hash algorithm and cost | Phase 3, base image |
-| `SEC-7` | Password policy | `FR-12` |
-| `SEC-8` | Rate limiting scope | `NFR-9` |
-| `SEC-9` | 403 or 404 cross-tenant | API contract, `AC-27.1` |
-| `SEC-10` | Deactivation semantics | `AC-11.1` |
-| `SEC-11` | Audit logging | `PR-10`, `FR-55` |
-| `SEC-12` | Development secret management | Phase 1 |
+Phase numbers refer to the four-phase roadmap in
+`../implementation-plan.md`.
+
+### Approved — build against these
+
+| ID | Decision |
+|---|---|
+| `SEC-1` | Access token in Angular memory; refresh token in HttpOnly cookie |
+| `SEC-3` | Refresh tokens stored hashed server-side |
+| `SEC-4` | Token-family lineage; reuse revokes the family |
+| `ARCH-19` | `isReady` bootstrap lifecycle |
+
+### Still open
+
+| ID | Decision | Blocks | Needed by |
+|---|---|---|---|
+| **`SEC-5`** | **Concurrent refresh — backend tolerance** | `AC-8.1`, `FR-8` | **Phase 1** |
+| `SEC-2` | Token lifetimes | — | Phase 1 |
+| `SEC-6` | Hash algorithm and cost | `FR-3`, base image | Phase 1 |
+| `SEC-7` | Password policy | `FR-12` | Phase 1 |
+| `SEC-8` | Rate limiting scope | `NFR-9` | Phase 1 |
+| `SEC-10` | Deactivation semantics | `AC-11.1` | Phase 1 |
+| `SEC-12` | Development secret management | — | Phase 1 |
+| `SEC-9` | 403 or 404 cross-tenant | API contract, `AC-27.1` | Phase 2 |
+| `SEC-11` | Audit logging | `PR-10`, `FR-55` | Phase 2 |
+
+`SEC-5` is the notable one: it is no longer an optional hardening step but the
+unresolved remainder of an approved requirement. `SEC-1` requires that
+concurrent refresh not create storms, and frontend single-flight cannot deliver
+that across browser tabs.
 
 Each resolution should be recorded as an ADR in `../decisions/` before the
 corresponding code is written.

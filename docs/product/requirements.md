@@ -64,7 +64,7 @@ never by heading text.
 
 | ID | Requirement | Status | Open questions |
 |---|---|---|---|
-| `PR-19` | A user permitted to view a portfolio sees its net holdings per security. | Confirmed | `OQ-12` |
+| `PR-19` | A user permitted to view a portfolio sees its net holdings per security. | Confirmed | — (`OQ-12` resolved by `ARCH-15`) |
 | `PR-20` | A user permitted to view a portfolio sees how much was invested and what the holdings are currently worth. | Confirmed | `OQ-6`, `OQ-14`, `OQ-15` |
 | `PR-21` | A user permitted to view a portfolio sees how it is allocated across holdings. | Confirmed | `OQ-15` — by market value or by cost |
 

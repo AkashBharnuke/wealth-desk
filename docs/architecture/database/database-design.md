@@ -3,13 +3,20 @@
 **Owner:** `docs/architecture/`. Schema design, relationships, constraints and
 indexes.
 
-**Status: No schema is approved. No DDL exists, and none may be written in
-Phase 0.**
+**Status: no DDL exists, and none may be written in Phase 0.**
 
-The core entity model is blocked on `OQ-1` (is a client a user?) and `OQ-6`
-(cost basis method). Both determine **table structure, not function bodies** —
-guessing either means a data migration later. This document therefore records
-confirmed design rules and the shape of each decision, not a schema.
+| Element | Status |
+|---|---|
+| Design rules (§1) | Confirmed |
+| Holdings — ledger-derived (§3.1) | **Approved** — `ARCH-15` |
+| SELL concurrency and locking (§3.2) | **Approved** — `ARCH-20` |
+| Refresh-token table shape (§2.3) | **Approved** — `SEC-1`, `SEC-3`, `SEC-4` |
+| Core entity model (§2) | **Blocked** on `OQ-1` and `OQ-6` |
+
+`OQ-1` (is a client a user?) and `OQ-6` (cost basis method) determine **table
+structure, not function bodies** — guessing either means a data migration
+later. This document therefore records confirmed rules and the shape of each
+decision, not a schema.
 
 ---
 
@@ -59,7 +66,7 @@ Entities are known; their relationships are not.
 | Investment account | Container owned by a client | Blocked by `OQ-10` (cash balance) |
 | Transaction | A BUY or SELL event — **the authoritative ledger** | Blocked by `OQ-6`, `OQ-7`, `OQ-9` |
 | Holding | Net position per account and security | **Not a table.** Derived from the ledger per `ARCH-15` |
-| Refresh token | Opaque session credential | **Blocked by `SEC-3`, `SEC-4`** |
+| Refresh token | Opaque session credential | **Settled by `SEC-1`** — hashed, with a lineage column. See §2.3 |
 
 ### 2.1 `OQ-1` — the structural fork
 
@@ -83,18 +90,29 @@ average cost now and FIFO later is a data migration that must reconstruct lot
 history from existing transactions — possible, but exactly the kind of avoidable
 work `R-10` warns about.
 
-### 2.3 `SEC-4` — lineage is a schema requirement
+### 2.3 Refresh-token table — APPROVED shape (`SEC-1`, `SEC-3`, `SEC-4`)
 
-If family revocation is approved, the refresh-token table needs a lineage
-column (`family_id`, or `replaced_by` forming a chain). Rotation alone does not
-detect theft; detection comes from noticing a **reused** token, and the only
-meaningful response is distrusting everything descended from it.
+The `SEC-1` approval settles this table's structure, so it is no longer
+blocked:
 
-Deciding this after Phase 3 means migrating a table that holds live sessions.
+| Requirement | Column consequence |
+|---|---|
+| Tokens stored **hashed** (`SEC-3`) | Store a hash of the opaque token, never the token itself. A leaked dump yields no usable tokens. |
+| **Rotation** | A used token is marked rotated and cannot be presented again. |
+| **Family lineage** (`SEC-4`) | A lineage column — `family_id`, or `replaced_by` forming a chain. |
+
+Why lineage is not optional: rotation alone does not detect theft. Detection
+comes from noticing a **reused** token, and the only meaningful response is
+distrusting everything descended from it.
+
+**This column must exist when the table is first created in Phase 1.** Adding
+it later means migrating a table holding live sessions — all of which would
+have no family, forcing either a mass sign-out or a nullable column that
+weakens the check permanently.
 
 ---
 
-## 3. Design approaches pending approval
+## 3. Design approaches — holdings and concurrency (approved)
 
 ### 3.1 Holdings — ledger-derived (APPROVED, `ARCH-15`)
 
@@ -130,7 +148,7 @@ and a stored holdings table is not the optimization available, since
 
 ---
 
-### 3.2 Concurrent SELL safety (`ARCH-15` approved, `ARCH-20` open)
+### 3.2 Concurrent SELL safety — APPROVED (`ARCH-15`, `ARCH-20`)
 
 #### 3.2.1 The failure being prevented
 
@@ -154,12 +172,13 @@ production.
 
 ```text
 1. BEGIN
-2. Acquire the lock for this account/security combination   <- ARCH-20
-3. SELECT the derived position from the transaction ledger
+2. Lock the parent investment account row                   <- ARCH-20
+     SELECT id FROM investment_accounts WHERE id = $1 FOR UPDATE
+3. Derive the available quantity from the transaction ledger
 4. Validate the requested SELL quantity against it
 5. INSERT the SELL transaction
-6. COMMIT
-   (ROLLBACK on validation failure or execution error)
+6. COMMIT on success
+7. ROLLBACK on validation or execution failure
 ```
 
 Step 2 before step 3 is the whole design. Locking *after* reading leaves the
@@ -167,6 +186,16 @@ same race; the lock must be held across the read-validate-insert sequence so no
 concurrent writer can interleave. Step 4 failing produces a rollback and a
 `BUSINESS_RULE_VIOLATION` (422), not a 400 — the request was well-formed and
 rejected on state.
+
+**Binding implementation requirements** (`ARCH-20`):
+
+| Requirement | Why |
+|---|---|
+| Every step uses the **same explicit `pg` client** and one transaction | A repository that takes its own pooled connection holds the lock on a *different* connection from the insert. The lock then protects nothing, the transaction still commits, and every single-threaded test passes. This is the most dangerous failure mode in the design. |
+| The lock is acquired **before** the ledger read | Locking afterward leaves the original race intact |
+| **No advisory locks** | Rejected — see §3.2.4 |
+| The lock is **not** moved after the ledger read | Stated separately because it is the most likely refactoring mistake |
+| A **genuinely parallel** integration test proves oversell prevention | `AC-40.1`, `NFR-47` |
 
 #### 3.2.3 Why a `CHECK` constraint cannot do this
 
@@ -196,6 +225,9 @@ Adjacent mechanisms and why each is rejected:
 | `MATERIALIZED VIEW` with a constraint | Refreshed out of band; stale by definition at the moment of validation. |
 | Stored holdings row with `CHECK (quantity >= 0)` | **Would work**, and is the strongest option in isolation — but requires the stored holdings table that `ARCH-15` rejects. |
 
+The owner-approved position is explicit: **do not introduce a stored holdings
+table merely to make a `CHECK` constraint possible.**
+
 **Explicitly rejected: introducing a stored holdings table merely to make a
 `CHECK` constraint possible.** That trades a guaranteed-correct ledger for a
 cache that can drift, to gain a constraint that application-level locking
@@ -208,7 +240,7 @@ unrepresentable-bad-state design, and it is why `AC-40.1` integration tests with
 genuine concurrency are a condition of `ARCH-15` rather than a nice-to-have.
 Without them the guarantee is designed but unproven.
 
-#### 3.2.4 Locking strategy comparison (`ARCH-20` — open)
+#### 3.2.4 Locking strategy comparison (`ARCH-20` — decided)
 
 **Option A — parent account row lock**
 
@@ -238,9 +270,10 @@ SELECT pg_advisory_xact_lock($1, $2);   -- (account_key, security_key)
 | **Pros** | Matches the true contention boundary — the invariant is per account **and** security, so this is the minimal correct lock. No table row needs to exist. |
 | **Cons** | **Key generation is the real hazard.** The two-argument form takes two 32-bit integers, so UUID identifiers (`ARCH-11`) must be hashed down — and a hash collision silently serializes two unrelated pairs, or worse, is indistinguishable from correct behavior in testing. The single-argument form takes one 64-bit key, requiring two identifiers packed into it. Advisory locks are invisible to the usual `FOR UPDATE` reasoning and do not appear in foreign-key or row-lock diagnostics, making contention harder to debug. Correctness depends on every writer agreeing on the key derivation, forever — one divergent call site silently disables the protection. |
 
-#### 3.2.5 Recommendation (awaiting approval)
+#### 3.2.5 Decision — APPROVED: Option A
 
-**Option A for MVP.**
+**Parent investment account row locking.** Option B (advisory locks) is
+**rejected**.
 
 Justification:
 
@@ -260,11 +293,24 @@ Justification:
    derive the key identically. That is a standing correctness obligation on all
    future code, traded for throughput that is not currently needed.
 
+**Accepted trade-off, recorded explicitly rather than hidden.** Account-level
+locking serializes *all* transactions within one account, **including
+transactions involving different securities**: a SELL of security X blocks a
+concurrent SELL of security Y in the same account. This reduced concurrency is
+an accepted MVP trade-off (`R-16`). At the expected scale (`NFR-19`: single
+instance, tens of users) it is not a practical constraint.
+
+`AC-40.2` tests that *independent accounts* are not serialized. A companion
+test asserting that two securities within one account proceed concurrently
+would fail **by design** under Option A, and must not be written as though it
+should pass.
+
 Revisit when measurement shows lock wait time on a single account is a real
-constraint — `R-16` records this.
+constraint — `R-16` records this. The upgrade path is Option B, replacing one
+statement inside one repository method.
 
 Interaction with `ARCH-11`: if UUID identifiers are approved, Option B's key
-hashing becomes materially worse, strengthening the case for Option A.
+hashing becomes materially worse, further strengthening Option A.
 
 ### 3.3 Soft delete (`OQ-17`)
 
@@ -329,16 +375,17 @@ unexercised code.
 | ID | Decision | Status | Blocks |
 |---|---|---|---|
 | `ARCH-15` | Ledger-derived holdings, locking for concurrency (§3.1, §3.2) | **Approved, conditions** | — |
-| `ARCH-20` | SELL locking strategy — Option A or B (§3.2.4) | Open; Option A recommended | `FR-40`, Phase 9 |
+| `ARCH-20` | SELL locking — parent account row lock (§3.2.5) | **Approved** | — |
 | `ARCH-7` | `NUMERIC` precision and scale for money and quantity | Open | `AC-36.2` |
 | `ARCH-8` | Trade date as business `DATE` or `TIMESTAMPTZ` | Open | `FR-36` |
 | `ARCH-11` | Identifier type — also affects `ARCH-20` key hashing | Open | All tables |
 | `ARCH-16` | Naming convention for constraints and indexes | Open | All migrations |
 
-`ARCH-15` conditions (from `../../specs/project-specification.md` §4.0):
-`ARCH-20` still needs approval, and the concurrency guarantee is unproven until
-`AC-40.1` integration tests with genuinely simultaneous SELL requests exist and
-pass.
+`ARCH-15` remaining condition (from `../../specs/project-specification.md`
+§4.0): `ARCH-20` is now approved, but the concurrency guarantee is still
+**unproven** until `AC-40.1` integration tests with genuinely simultaneous SELL
+requests exist and pass. The guarantee lives in application logic holding a
+lock, not in a schema constraint.
 
 ---
 

@@ -29,10 +29,10 @@ A **Blocked** requirement must not be implemented from a guess.
 | ID | Requirement | Status | Satisfies | Blocked by |
 |---|---|---|---|---|
 | `FR-1` | The system authenticates a user from an identifier and password, and rejects invalid credentials without revealing which element was wrong. | Confirmed | `PR-1` | — |
-| `FR-2` | On successful authentication the system issues a short-lived JWT access token and an opaque refresh token. | Confirmed | `PR-1`, `PR-3` | `SEC-1`, `SEC-2` |
+| `FR-2` | On successful authentication the system issues a short-lived JWT access token and an opaque refresh token. | Confirmed | `PR-1`, `PR-3` | `SEC-2` |
 | `FR-3` | The system stores passwords only as a salted one-way hash. Plaintext passwords are never persisted or logged. | Confirmed | `PR-1` | `SEC-6` |
-| `FR-4` | The system exchanges a valid refresh token for a new access token and a new refresh token, invalidating the presented refresh token (rotation). | Confirmed | `PR-3` | `SEC-2`, `SEC-4` |
-| `FR-5` | The system detects presentation of an already-rotated refresh token and treats it as compromise. | Confirmed | `PR-3` | `SEC-4` |
+| `FR-4` | The system exchanges a valid refresh token for a new access token and a new refresh token, invalidating the presented refresh token (rotation). | Confirmed | `PR-3` | `SEC-2` |
+| `FR-5` | The system detects presentation of an already-rotated refresh token and treats it as compromise, revoking the token family. | Confirmed | `PR-3` | — (`SEC-4`) |
 | `FR-6` | Sign-out revokes the refresh token so it cannot be reused. | Confirmed | `PR-2` | — |
 | `FR-7` | The system rejects expired access tokens and expired refresh tokens distinguishably, so a client can tell "refresh me" from "sign in again". | Confirmed | `PR-3` | — |
 | `FR-8` | Multiple concurrent requests that each encounter an expired access token result in exactly one refresh-token rotation. | Confirmed | `PR-4` | `SEC-5` |
@@ -50,8 +50,8 @@ A **Blocked** requirement must not be implemented from a guess.
 | `BR-1` | Authentication failure responses are indistinguishable between "unknown user" and "wrong password". | Confirmed |
 | `BR-2` | A refresh token is single-use. Using it invalidates it. | Confirmed |
 | `BR-3` | Refresh tokens are opaque — they carry no readable claims and are validated by server-side lookup. | Confirmed |
-| `BR-4` | Access tokens are never persisted to durable browser storage. | Proposed (`SEC-1`) |
-| `BR-5` | Detected refresh-token reuse revokes the whole token family for that user. | Proposed (`SEC-4`) |
+| `BR-4` | Access tokens are never persisted to durable browser storage; they live in Angular memory only. | **Confirmed** (`SEC-1`) |
+| `BR-5` | Detected refresh-token reuse revokes the whole token family for that user. | **Confirmed** (`SEC-4`) |
 
 ---
 
@@ -168,7 +168,7 @@ A **Blocked** requirement must not be implemented from a guess.
 
 | ID | Requirement | Status | Satisfies | Blocked by |
 |---|---|---|---|---|
-| `FR-44` | The system computes net holdings per security from recorded transactions. | Confirmed | `PR-19` | `OQ-12` |
+| `FR-44` | The system computes net holdings per security by deriving them from the recorded transaction ledger. | Confirmed | `PR-19` | — (`ARCH-15`) |
 | `FR-45` | The system computes invested value per holding and per portfolio. | Blocked | `PR-20` | `OQ-6`, `OQ-15` |
 | `FR-46` | The system values holdings using mock prices. | Blocked | `PR-20` | `OQ-14`, `OQ-15` |
 | `FR-47` | The system computes portfolio allocation across holdings. | Blocked | `PR-21` | `OQ-15` |
@@ -189,12 +189,51 @@ A **Blocked** requirement must not be implemented from a guess.
 
 | ID | Requirement | Status | Blocked by |
 |---|---|---|---|
-| `FR-50` | Every external input is validated at the trust boundary before use. | Confirmed | `ARCH-5` |
+| `FR-50` | Every external input is validated at the trust boundary before use. | Confirmed | — (`ARCH-17`: Zod) |
 | `FR-51` | Every API error response uses one consistent documented shape. | Confirmed (`CON-8`) | — |
 | `FR-52` | Error responses never disclose stack traces, SQL text, or internal paths. | Confirmed | — |
 | `FR-53` | Every protected API endpoint enforces both role and resource-level authorization server-side. | Confirmed (`CON-4`) | — |
 | `FR-54` | Angular routes are protected so unauthorized users are not shown views they cannot use. Route guards are UX, not a security boundary. | Confirmed | — |
 | `FR-55` | Privileged actions are recorded for audit. | Blocked | `SEC-11` |
+
+## 8a. Observability
+
+Created by `ARCH-18`. Design:
+`../architecture/system-architecture.md` §8.
+
+| ID | Requirement | Status | Satisfies |
+|---|---|---|---|
+| `FR-56` | Every request is assigned a correlation identifier, either generated or validated from an inbound request header, and that identifier is returned to the caller in a response header. | Confirmed | `NFR-40` |
+| `FR-57` | Log output never contains passwords, access tokens, refresh tokens, cookies, authorization headers, or secret configuration values. | Confirmed | `NFR-44` |
+| `FR-58` | A single request can be traced across its controller, service and repository operations using its correlation identifier. | Confirmed | `NFR-40` |
+
+### Business rules — observability
+
+| ID | Rule | Status |
+|---|---|---|
+| `BR-29` | An inbound correlation identifier is validated before use. An unvalidated client-supplied value reaching the logs is a log-injection vector. | Confirmed |
+| `BR-30` | Application logging goes through the centralized logger. Direct console output is not application logging. | Confirmed |
+| `BR-31` | Whole request, response and error objects are never logged. Redaction is a denylist and covers only known fields. | Confirmed |
+
+## 8b. Authentication initialization
+
+Created by `ARCH-19`. Design:
+`../architecture/security/authentication-and-authorization.md` §8.
+
+| ID | Requirement | Status | Satisfies |
+|---|---|---|---|
+| `FR-59` | While a session is being restored, the application does not present the login experience. | Confirmed | `PR-3`, `NFR-27` |
+| `FR-60` | The application does not render content requiring an authenticated identity before authentication initialization has settled. | Confirmed | `PR-3` |
+| `FR-61` | Authentication initialization always settles into a definite state. It never remains pending indefinitely, including when the refresh request fails or does not respond. | Confirmed | `NFR-27` |
+| `FR-62` | The application distinguishes three states: initialization pending, authenticated, and unauthenticated. | Confirmed | `PR-3` |
+| `FR-63` | All refresh failure causes — absent, expired, invalid, revoked, or unreachable — resolve to the unauthenticated state. | Confirmed | `PR-3` |
+
+### Business rules — authentication initialization
+
+| ID | Rule | Status |
+|---|---|---|
+| `BR-32` | Initialization-pending is not equivalent to unauthenticated. Treating them as one state is what causes a login-page flash on reload. | Confirmed |
+| `BR-33` | Bootstrap refresh and request-triggered refresh share one coordination point, so application start cannot race an early request into a double rotation. | Confirmed |
 
 ---
 
@@ -228,3 +267,11 @@ Forward chain `PR-n` → `FR-n` → `AC-n.m`. Verification conditions are in
 | `PR-21` | `FR-47` |
 | `PR-22` | `BR-22` |
 | `PR-23` | `FR-39`, `FR-40`, `FR-42`, `FR-43` |
+
+Requirements created by the Phase 0 architecture reconciliation, which serve
+existing product requirements rather than new ones:
+
+| Product requirement | Added functional requirements |
+|---|---|
+| `PR-3` | `FR-59`, `FR-60`, `FR-61`, `FR-62`, `FR-63` |
+| `PR-10` (operability, not a new product need) | `FR-56`, `FR-57`, `FR-58` |
